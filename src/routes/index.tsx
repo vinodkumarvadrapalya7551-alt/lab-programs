@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, ChevronDown, Copy, FlaskConical, Plus, Search } from "lucide-react";
-import { useState } from "react";
+import { Check, ChevronDown, Copy, FlaskConical, MoreHorizontal, Plus, Search, Trash2, Edit2 } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
 
 const STORAGE_KEY = "lab_programs";
 const PAGE_SIZE = 24;
@@ -284,6 +284,21 @@ function LabProgramsPage() {
 
 function ProgramCard({ program, index }: { program: LabProgram; index: number }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [isEditing, setIsEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(program.title);
+  const [editText, setEditText] = useState(program.program_text);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   async function copyProgram() {
     try {
@@ -294,40 +309,143 @@ function ProgramCard({ program, index }: { program: LabProgram; index: number })
     }
   }
 
+  function handleDelete() {
+    if (!confirm("Delete this program?")) return;
+    const programs = loadPrograms().filter((p) => p.id !== program.id);
+    savePrograms(programs);
+    window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
+    setMenuOpen(false);
+  }
+
+  function handleSaveEdit() {
+    const cleanTitle = editTitle.trim();
+    const cleanText = editText.trim();
+    if (!cleanTitle || !cleanText) return;
+    const programs = loadPrograms().map((p) =>
+      p.id === program.id ? { ...p, title: cleanTitle, program_text: cleanText } : p
+    );
+    savePrograms(programs);
+    window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
+    setIsEditing(false);
+    setMenuOpen(false);
+  }
+
+  function handleCancelEdit() {
+    setEditTitle(program.title);
+    setEditText(program.program_text);
+    setIsEditing(false);
+    setMenuOpen(false);
+  }
+
   return (
     <article className="rounded-2xl border border-border bg-card px-4 py-4 shadow-sm sm:px-5 sm:py-5">
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 sm:gap-4">
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-secondary font-mono text-xs font-semibold text-secondary-foreground">
           {String(index + 1).padStart(2, "0")}
         </span>
-        <div className="min-w-0 pt-0.5">
-          <h3 className="truncate text-base font-semibold tracking-tight sm:text-lg">
-            {program.title}
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Added {dateFormatter.format(new Date(program.created_at))}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void copyProgram()}
-          aria-label={`Copy ${program.title}`}
-          className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold transition hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring/40"
-        >
-          {copyState === "copied" ? (
-            <Check className="size-3.5 text-primary" aria-hidden="true" />
-          ) : (
-            <Copy className="size-3.5" aria-hidden="true" />
-          )}
-          <span className="hidden sm:inline">
-            {copyState === "copied" ? "Copied" : copyState === "failed" ? "Try again" : "Copy"}
-          </span>
-        </button>
+        {isEditing ? (
+          <div className="min-w-0 space-y-2">
+            <input
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              maxLength={120}
+              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-hidden focus-visible:ring-3 focus-visible:ring-ring/40"
+              placeholder="Program title"
+            />
+            <textarea
+              value={editText}
+              onChange={(e) => setEditText(e.target.value)}
+              maxLength={20000}
+              rows={4}
+              className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs leading-5 outline-hidden focus-visible:ring-3 focus-visible:ring-ring/40"
+              placeholder="Program text"
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={handleSaveEdit}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+              >
+                Save
+              </button>
+              <button
+                onClick={handleCancelEdit}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-semibold hover:bg-accent"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="min-w-0 pt-0.5">
+              <h3 className="truncate text-base font-semibold tracking-tight sm:text-lg">
+                {program.title}
+              </h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Added {dateFormatter.format(new Date(program.created_at))}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void copyProgram()}
+                aria-label={`Copy ${program.title}`}
+                className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold transition hover:bg-accent focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring/40"
+              >
+                {copyState === "copied" ? (
+                  <Check className="size-3.5 text-primary" aria-hidden="true" />
+                ) : (
+                  <Copy className="size-3.5" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {copyState === "copied" ? "Copied" : copyState === "failed" ? "Try again" : "Copy"}
+                </span>
+              </button>
+              <div className="relative" ref={menuRef}>
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((open) => !open)}
+                  aria-label="More options"
+                  aria-expanded={menuOpen}
+                  aria-haspopup="true"
+                  className="inline-flex shrink-0 items-center justify-center rounded-lg border border-border p-2 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring/40"
+                >
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                </button>
+                {menuOpen && (
+                  <div
+                    className="absolute right-0 top-full z-50 mt-1.5 min-w-[140px] rounded-lg border border-border bg-card py-1 shadow-lg"
+                    role="menu"
+                  >
+                    <button
+                      onClick={() => { setIsEditing(true); setMenuOpen(false); }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-accent"
+                      role="menuitem"
+                    >
+                      <Edit2 className="size-4" aria-hidden="true" />
+                      Edit
+                    </button>
+                    <button
+                      onClick={handleDelete}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-accent"
+                      role="menuitem"
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                      Delete
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
-      <pre className="mt-4 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted px-4 py-3 font-mono text-xs leading-6 text-foreground/90">
-        {program.program_text}
-      </pre>
-      {copyState === "failed" ? (
+      {isEditing ? null : (
+        <pre className="mt-4 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted px-4 py-3 font-mono text-xs leading-6 text-foreground/90">
+          {program.program_text}
+        </pre>
+      )}
+      {!isEditing && copyState === "failed" ? (
         <p className="mt-2 text-xs text-destructive" role="status">
           This browser could not copy the program text.
         </p>
