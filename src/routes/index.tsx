@@ -1,20 +1,9 @@
-import {
-  infiniteQueryOptions,
-  useMutation,
-  useQueryClient,
-  useSuspenseInfiniteQuery,
-} from "@tanstack/react-query";
-import { createFileRoute, type ErrorComponentProps } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { Check, ChevronDown, Copy, FlaskConical, Plus, Search } from "lucide-react";
 import { useState } from "react";
 
-import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
-
-type LabProgram = Tables<"lab_programs">;
-
+const STORAGE_KEY = "lab_programs";
 const PAGE_SIZE = 24;
-const PROGRAMS_QUERY_KEY = ["lab-programs"] as const;
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -22,90 +11,76 @@ const dateFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-const programsQueryOptions = infiniteQueryOptions({
-  queryKey: PROGRAMS_QUERY_KEY,
-  initialPageParam: 0,
-  queryFn: async ({ pageParam }) => {
-    const start = pageParam * PAGE_SIZE;
-    const { data, error } = await supabase
-      .from("lab_programs")
-      .select("id, title, program_text, created_at")
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .range(start, start + PAGE_SIZE - 1);
+type LabProgram = {
+  id: string;
+  title: string;
+  program_text: string;
+  created_at: string;
+};
 
-    if (error) throw error;
-    return data;
-  },
-  getNextPageParam: (lastPage, pages) =>
-    lastPage.length === PAGE_SIZE ? pages.length : undefined,
-});
+function loadPrograms(): LabProgram[] {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
+  } catch {
+    return [];
+  }
+}
 
-export const Route = createFileRoute("/")({
-  loader: ({ context }) => context.queryClient.ensureInfiniteQueryData(programsQueryOptions),
+function savePrograms(programs: LabProgram[]) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(programs));
+}
+
+export const Route = createFileRoute("/")(({
   head: () => ({
     meta: [
       { title: "Lab Programs — Shared Program Library" },
-      {
-        name: "description",
-        content: "Add, browse, and copy lab programs in one shared library.",
-      },
+      { name: "description", content: "Add, browse, and copy lab programs in one shared library." },
       { property: "og:title", content: "Lab Programs — Shared Program Library" },
-      {
-        property: "og:description",
-        content: "Add, browse, and copy lab programs in one shared library.",
-      },
+      { property: "og:description", content: "Add, browse, and copy lab programs in one shared library." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: LabProgramsPage,
-  errorComponent: ProgramsError,
-  notFoundComponent: ProgramsNotFound,
-});
+} as Parameters<typeof createFileRoute<"/">>[0]));
 
 function LabProgramsPage() {
-  const queryClient = useQueryClient();
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage } =
-    useSuspenseInfiniteQuery(programsQueryOptions);
+  const [programs, setPrograms] = useState<LabProgram[]>(loadPrograms);
   const [title, setTitle] = useState("");
   const [programText, setProgramText] = useState("");
   const [search, setSearch] = useState("");
   const [saved, setSaved] = useState(false);
-  const programs = data.pages.flat();
+  const [page, setPage] = useState(1);
+
   const searchTerm = search.trim().toLocaleLowerCase();
-  const visiblePrograms = searchTerm
-    ? programs.filter((program) =>
-        `${program.title}\n${program.program_text}`.toLocaleLowerCase().includes(searchTerm),
+  const filtered = searchTerm
+    ? programs.filter((p) =>
+        `${p.title}\n${p.program_text}`.toLocaleLowerCase().includes(searchTerm)
       )
     : programs;
-
-  const saveProgram = useMutation({
-    mutationFn: async (newProgram: { title: string; programText: string }) => {
-      const { data: insertedProgram, error } = await supabase
-        .from("lab_programs")
-        .insert({ title: newProgram.title, program_text: newProgram.programText })
-        .select("id, title, program_text, created_at")
-        .single();
-
-      if (error) throw error;
-      return insertedProgram;
-    },
-    onSuccess: () => {
-      setTitle("");
-      setProgramText("");
-      setSearch("");
-      setSaved(true);
-      void queryClient.invalidateQueries({ queryKey: PROGRAMS_QUERY_KEY });
-    },
-  });
+  const visiblePrograms = filtered.slice(0, page * PAGE_SIZE);
+  const hasNextPage = filtered.length > page * PAGE_SIZE;
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cleanTitle = title.trim();
-    const cleanProgramText = programText.trim();
-    if (!cleanTitle || !cleanProgramText || saveProgram.isPending) return;
-    saveProgram.mutate({ title: cleanTitle, programText: cleanProgramText });
+    const cleanText = programText.trim();
+    if (!cleanTitle || !cleanText) return;
+
+    const newProgram: LabProgram = {
+      id: crypto.randomUUID(),
+      title: cleanTitle,
+      program_text: cleanText,
+      created_at: new Date().toISOString(),
+    };
+    const updated = [newProgram, ...programs];
+    savePrograms(updated);
+    setPrograms(updated);
+    setTitle("");
+    setProgramText("");
+    setSearch("");
+    setPage(1);
+    setSaved(true);
   }
 
   return (
@@ -120,7 +95,7 @@ function LabProgramsPage() {
           </div>
           <div className="hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium text-muted-foreground sm:flex">
             <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
-            Open to everyone
+            Works offline
           </div>
         </div>
       </header>
@@ -130,7 +105,7 @@ function LabProgramsPage() {
           <div className="max-w-2xl pb-2">
             <div className="inline-flex items-center gap-2 rounded-full bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground">
               <FlaskConical className="size-3.5" aria-hidden="true" />
-              A shared collection
+              A local collection
             </div>
             <h1 className="mt-6 max-w-xl text-pretty text-5xl font-semibold leading-[0.98] tracking-[-0.055em] sm:text-6xl lg:text-7xl">
               Lab work,
@@ -153,7 +128,7 @@ function LabProgramsPage() {
                 <span className="grid size-6 place-items-center rounded-full bg-accent text-[0.65rem] font-bold text-accent-foreground">
                   02
                 </span>
-                Everyone can browse
+                Saved locally on your device
               </span>
             </div>
           </div>
@@ -185,16 +160,11 @@ function LabProgramsPage() {
                   required
                   maxLength={120}
                   value={title}
-                  onChange={(event) => {
-                    setTitle(event.target.value);
-                    setSaved(false);
-                  }}
+                  onChange={(e) => { setTitle(e.target.value); setSaved(false); }}
                   placeholder="e.g. Binary search tree traversal"
                   className="w-full rounded-lg border border-input bg-background px-3.5 py-3 text-sm outline-hidden transition focus-visible:ring-3 focus-visible:ring-ring/40"
                 />
-                <div className="mt-1.5 text-right text-xs text-muted-foreground">
-                  {title.length}/120
-                </div>
+                <div className="mt-1.5 text-right text-xs text-muted-foreground">{title.length}/120</div>
               </div>
 
               <div>
@@ -207,11 +177,8 @@ function LabProgramsPage() {
                   required
                   maxLength={20000}
                   value={programText}
-                  onChange={(event) => {
-                    setProgramText(event.target.value);
-                    setSaved(false);
-                  }}
-                  placeholder={'Paste or write the lab program here…\n\nYour line breaks will be kept.'}
+                  onChange={(e) => { setProgramText(e.target.value); setSaved(false); }}
+                  placeholder={"Paste or write the lab program here…\n\nYour line breaks will be kept."}
                   spellCheck={false}
                   className="min-h-48 w-full resize-y rounded-lg border border-input bg-background px-3.5 py-3 font-mono text-[0.78rem] leading-6 outline-hidden transition placeholder:font-sans placeholder:text-sm placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/40"
                 />
@@ -222,27 +189,22 @@ function LabProgramsPage() {
               </div>
             </div>
 
-            {saveProgram.error ? (
-              <p className="mt-4 rounded-lg bg-destructive/10 px-3 py-2.5 text-sm text-destructive" role="alert">
-                This program could not be saved. Please try again.
-              </p>
-            ) : null}
             {saved ? (
               <p className="mt-4 text-sm font-medium text-primary" role="status">
-                Added to the shared list.
+                Saved to your device.
               </p>
             ) : null}
 
             <button
               type="submit"
-              disabled={!title.trim() || !programText.trim() || saveProgram.isPending}
+              disabled={!title.trim() || !programText.trim()}
               className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {saveProgram.isPending ? "Adding program…" : "Add to collection"}
-              {!saveProgram.isPending ? <Plus className="size-4" aria-hidden="true" /> : null}
+              Add to collection
+              <Plus className="size-4" aria-hidden="true" />
             </button>
             <p className="mt-3 text-center text-xs leading-5 text-muted-foreground">
-              Shared with everyone who uses this collection.
+              Stored locally in your browser.
             </p>
           </form>
         </section>
@@ -257,13 +219,13 @@ function LabProgramsPage() {
                 <h2 className="text-3xl font-semibold tracking-[-0.04em]">Browse programs</h2>
                 <span className="text-sm text-muted-foreground">
                   {searchTerm
-                    ? `${visiblePrograms.length} matching ${visiblePrograms.length === 1 ? "program" : "programs"}`
-                    : `${programs.length} recent ${programs.length === 1 ? "program" : "programs"}`}
+                    ? `${filtered.length} matching ${filtered.length === 1 ? "program" : "programs"}`
+                    : `${programs.length} ${programs.length === 1 ? "program" : "programs"}`}
                 </span>
               </div>
             </div>
             <label className="relative block">
-              <span className="sr-only">Search loaded programs</span>
+              <span className="sr-only">Search programs</span>
               <Search
                 className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
@@ -271,8 +233,8 @@ function LabProgramsPage() {
               <input
                 type="search"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search loaded programs"
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Search programs"
                 className="w-full rounded-lg border border-input bg-card py-3 pl-10 pr-3.5 text-sm outline-hidden transition focus-visible:ring-3 focus-visible:ring-ring/40"
               />
             </label>
@@ -296,8 +258,7 @@ function LabProgramsPage() {
                 <FlaskConical className="mx-auto size-6 text-primary" aria-hidden="true" />
                 <h3 className="mt-3 font-semibold">The notebook is ready</h3>
                 <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-muted-foreground">
-                  There are no programs here yet. Add the first one above and it will appear in this
-                  shared list.
+                  There are no programs here yet. Add the first one above and it will appear in this list.
                 </p>
               </div>
             )}
@@ -307,11 +268,10 @@ function LabProgramsPage() {
             <div className="mt-6 flex justify-center">
               <button
                 type="button"
-                onClick={() => void fetchNextPage()}
-                disabled={isFetchingNextPage}
-                className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium transition hover:bg-accent disabled:opacity-60"
+                onClick={() => setPage((p) => p + 1)}
+                className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium transition hover:bg-accent"
               >
-                {isFetchingNextPage ? "Loading…" : "Load more programs"}
+                Load more programs
                 <ChevronDown className="size-4" aria-hidden="true" />
               </button>
             </div>
@@ -373,36 +333,5 @@ function ProgramCard({ program, index }: { program: LabProgram; index: number })
         </p>
       ) : null}
     </article>
-  );
-}
-
-function ProgramsError({ error, reset }: ErrorComponentProps) {
-  return (
-    <div className="grid min-h-screen place-items-center bg-background px-5 py-12 text-center">
-      <div className="max-w-md">
-        <h1 className="text-2xl font-semibold">The program list could not load</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          {error instanceof Error ? error.message : "Please try again in a moment."}
-        </p>
-        <button
-          type="button"
-          onClick={reset}
-          className="mt-5 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground"
-        >
-          Try again
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ProgramsNotFound() {
-  return (
-    <div className="grid min-h-screen place-items-center bg-background px-5 py-12 text-center">
-      <div>
-        <h1 className="text-2xl font-semibold">Program not found</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Return to the shared lab notebook.</p>
-      </div>
-    </div>
   );
 }
