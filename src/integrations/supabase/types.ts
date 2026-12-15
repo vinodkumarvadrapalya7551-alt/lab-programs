@@ -36,6 +36,34 @@ export type Database = {
         }
         Relationships: []
       }
+      lab_pdfs: {
+        Row: {
+          created_at: string
+          id: string
+          title: string
+          file_path: string
+          file_size: number
+          uploaded_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          title: string
+          file_path: string
+          file_size: number
+          uploaded_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          title?: string
+          file_path?: string
+          file_size?: number
+          uploaded_by?: string | null
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
