@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Use the generated browser Cloud client for the shared lab-program list; row-level security is the enforcement point for visitor read and insert access.
