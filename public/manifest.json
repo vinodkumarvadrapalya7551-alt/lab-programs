@@ -1,6 +1,7 @@
 {
   "name": "Lab Programs",
   "short_name": "Lab Programs",
+  "description": "A shared notebook for adding and browsing lab programs.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
