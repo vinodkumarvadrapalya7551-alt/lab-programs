@@ -10,17 +10,12 @@ import {
   Trash2,
   Edit2,
   Loader2,
+  WifiOff,
+  Wifi,
 } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  getLabPrograms,
-  addLabProgram,
-  updateLabProgram,
-  deleteLabProgram,
-  type LabProgram,
-} from "@/server-functions/lab-programs";
 
+const STORAGE_KEY = "lab_programs_offline";
 const PAGE_SIZE = 24;
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -29,71 +24,68 @@ const dateFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
+type LabProgram = {
+  id: string;
+  title: string;
+  program_text: string;
+  created_at: string;
+};
+
+function loadPrograms(): LabProgram[] {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
+  } catch {
+    return [];
+  }
+}
+
+function savePrograms(programs: LabProgram[]) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(programs));
+  window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
+}
+
 export const Route = createFileRoute("/")(({
   head: () => ({
     meta: [
-      { title: "Lab Programs — Shared Program Library" },
-      { name: "description", content: "Add, browse, and copy lab programs in one shared library." },
-      { property: "og:title", content: "Lab Programs — Shared Program Library" },
-      { property: "og:description", content: "Add, browse, and copy lab programs in one shared library." },
+      { title: "Lab Programs — Offline-First Lab Notebook" },
+      { name: "description", content: "Add, browse, and copy lab programs. Works completely offline." },
+      { property: "og:title", content: "Lab Programs — Offline-First Lab Notebook" },
+      { property: "og:description", content: "Add, browse, and copy lab programs. Works completely offline." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
+    ],
+    links: [
+      { rel: "manifest", href: "/manifest.json" },
     ],
   }),
   component: LabProgramsPage,
 } as Parameters<typeof createFileRoute<"/">>[0]));
 
 function LabProgramsPage() {
-  const queryClient = useQueryClient();
+  const [programs, setPrograms] = useState<LabProgram[]>(loadPrograms);
   const [title, setTitle] = useState("");
   const [programText, setProgramText] = useState("");
   const [search, setSearch] = useState("");
   const [saved, setSaved] = useState(false);
   const [page, setPage] = useState(1);
+  const [isOnline, setIsOnline] = useState(true);
 
-  const { data: programs = [], isLoading, error, refetch } = useQuery({
-    queryKey: ["lab-programs"],
-    queryFn: getLabPrograms,
-  });
+  useEffect(() => {
+    const handleStorage = () => setPrograms(loadPrograms());
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
 
-  const addMutation = useMutation({
-    mutationFn: addLabProgram,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["lab-programs"] });
-      setTitle("");
-      setProgramText("");
-      setSearch("");
-      setPage(1);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
-    },
-    onError: (err) => {
-      console.error("Failed to add program:", err);
-      alert("Failed to add program. Please try again.");
-    },
-  });
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    setIsOnline(navigator.onLine);
 
-  const updateMutation = useMutation({
-    mutationFn: updateLabProgram,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["lab-programs"] });
-    },
-    onError: (err) => {
-      console.error("Failed to update program:", err);
-      alert("Failed to update program. Please try again.");
-    },
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: deleteLabProgram,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["lab-programs"] });
-    },
-    onError: (err) => {
-      console.error("Failed to delete program:", err);
-      alert("Failed to delete program. Please try again.");
-    },
-  });
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   const searchTerm = search.trim().toLocaleLowerCase();
   const filtered = searchTerm
@@ -109,7 +101,22 @@ function LabProgramsPage() {
     const cleanTitle = title.trim();
     const cleanText = programText.trim();
     if (!cleanTitle || !cleanText) return;
-    addMutation.mutate({ title: cleanTitle, program_text: cleanText });
+
+    const newProgram: LabProgram = {
+      id: crypto.randomUUID(),
+      title: cleanTitle,
+      program_text: cleanText,
+      created_at: new Date().toISOString(),
+    };
+    const updated = [newProgram, ...programs];
+    savePrograms(updated);
+    setPrograms(updated);
+    setTitle("");
+    setProgramText("");
+    setSearch("");
+    setPage(1);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 3000);
   }
 
   return (
@@ -118,13 +125,15 @@ function LabProgramsPage() {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
           <div className="min-w-0">
             <p className="text-[0.68rem] font-semibold uppercase tracking-[0.2em] text-primary">
-              Shared lab notebook
+              Offline-first lab notebook
             </p>
             <p className="mt-1 truncate text-sm font-semibold tracking-tight">Lab Programs</p>
           </div>
-          <div className="hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium text-muted-foreground sm:flex">
-            <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
-            Shared with everyone
+          <div className="hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium sm:flex">
+            <span className={`size-2 rounded-full ${isOnline ? "bg-green-500" : "bg-amber-500"}`} aria-hidden="true" />
+            {isOnline ? "Online" : "Offline"}
+            {!isOnline && <WifiOff className="size-3.5" aria-hidden="true" />}
+            {isOnline && <Wifi className="size-3.5" aria-hidden="true" />}
           </div>
         </div>
       </header>
@@ -134,7 +143,7 @@ function LabProgramsPage() {
           <div className="max-w-2xl pb-2">
             <div className="inline-flex items-center gap-2 rounded-full bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground">
               <FlaskConical className="size-3.5" aria-hidden="true" />
-              A shared collection
+              Local storage
             </div>
             <h1 className="mt-6 max-w-xl text-pretty text-5xl font-semibold leading-[0.98] tracking-[-0.055em] sm:text-6xl lg:text-7xl">
               Lab work,
@@ -143,7 +152,7 @@ function LabProgramsPage() {
             </h1>
             <p className="mt-6 max-w-lg text-base leading-7 text-muted-foreground sm:text-lg">
               Add a program once. Browse the collection, find what you need, and copy the text
-              whenever it is time to get to work.
+              whenever it is time to get to work. All data stored locally in your browser.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-muted-foreground">
               <span className="inline-flex items-center gap-2">
@@ -157,7 +166,7 @@ function LabProgramsPage() {
                 <span className="grid size-6 place-items-center rounded-full bg-accent text-[0.65rem] font-bold text-accent-foreground">
                   02
                 </span>
-                Shared with all users
+                Saved locally, works offline
               </span>
             </div>
           </div>
@@ -220,29 +229,20 @@ function LabProgramsPage() {
 
             {saved ? (
               <p className="mt-4 text-sm font-medium text-primary" role="status">
-                Saved and shared with everyone.
+                Saved to your device.
               </p>
             ) : null}
 
             <button
               type="submit"
-              disabled={!title.trim() || !programText.trim() || addMutation.isPending}
+              disabled={!title.trim() || !programText.trim()}
               className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {addMutation.isPending ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  Adding...
-                </>
-              ) : (
-                <>
-                  Add to collection
-                  <Plus className="size-4" aria-hidden="true" />
-                </>
-              )}
+              Add to collection
+              <Plus className="size-4" aria-hidden="true" />
             </button>
             <p className="mt-3 text-center text-xs leading-5 text-muted-foreground">
-              Shared with all visitors to this site.
+              Stored locally in your browser. Works completely offline.
             </p>
           </form>
         </section>
@@ -256,13 +256,9 @@ function LabProgramsPage() {
               <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <h2 className="text-3xl font-semibold tracking-[-0.04em]">Browse programs</h2>
                 <span className="text-sm text-muted-foreground">
-                  {isLoading ? (
-                    "Loading..."
-                  ) : searchTerm ? (
-                    `${filtered.length} matching ${filtered.length === 1 ? "program" : "programs"}`
-                  ) : (
-                    `${programs.length} ${programs.length === 1 ? "program" : "programs"}`
-                  )}
+                  {searchTerm
+                    ? `${filtered.length} matching ${filtered.length === 1 ? "program" : "programs"}`
+                    : `${programs.length} ${programs.length === 1 ? "program" : "programs"}`}
                 </span>
               </div>
             </div>
@@ -282,60 +278,31 @@ function LabProgramsPage() {
             </label>
           </div>
 
-          {isLoading ? (
-            <div className="mt-6 space-y-3" aria-live="polite">
-              {[...Array(5)].map((_, i) => (
-                <article key={i} className="rounded-2xl border border-border bg-card px-4 py-4 shadow-sm animate-pulse">
-                  <div className="h-5 bg-muted rounded w-1/4 mb-4" />
-                  <div className="h-4 bg-muted rounded w-3/4 mb-2" />
-                  <div className="h-4 bg-muted rounded w-1/2 mb-4" />
-                  <div className="h-40 bg-muted rounded" />
-                </article>
-              ))}
-            </div>
-          ) : error ? (
-            <div className="mt-6 rounded-2xl border border-destructive bg-destructive/10 px-6 py-4 text-center">
-              <p className="text-destructive">Failed to load programs. Please refresh the page.</p>
-              <button
-                onClick={refetch}
-                className="mt-2 inline-flex items-center gap-2 rounded-lg bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground"
-              >
-                Try again
-              </button>
-            </div>
-          ) : (
-            <div className="mt-6 space-y-3" aria-live="polite">
-              {visiblePrograms.length ? (
-                visiblePrograms.map((program, index) => (
-                  <ProgramCard
-                    key={program.id}
-                    program={program}
-                    index={index}
-                    updateMutation={updateMutation}
-                    deleteMutation={deleteMutation}
-                  />
-                ))
-              ) : searchTerm ? (
-                <div className="rounded-2xl border border-dashed border-border bg-card/60 px-6 py-12 text-center">
-                  <Search className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
-                  <h3 className="mt-3 font-semibold">No matches yet</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Try another search, or add this program to the collection.
-                  </p>
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-dashed border-border bg-card/60 px-6 py-12 text-center">
-                  <FlaskConical className="mx-auto size-6 text-primary" aria-hidden="true" />
-                  <h3 className="mt-3 font-semibold">The notebook is ready</h3>
-                  <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-muted-foreground">
-                    There are no programs here yet. Add the first one above and it will appear in this list.
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
+          <div className="mt-6 space-y-3" aria-live="polite">
+            {visiblePrograms.length ? (
+              visiblePrograms.map((program, index) => (
+                <ProgramCard key={program.id} program={program} index={index} />
+              ))
+            ) : searchTerm ? (
+              <div className="rounded-2xl border border-dashed border-border bg-card/60 px-6 py-12 text-center">
+                <Search className="mx-auto size-5 text-muted-foreground" aria-hidden="true" />
+                <h3 className="mt-3 font-semibold">No matches yet</h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Try another search, or add this program to the collection.
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-border bg-card/60 px-6 py-12 text-center">
+                <FlaskConical className="mx-auto size-6 text-primary" aria-hidden="true" />
+                <h3 className="mt-3 font-semibold">The notebook is ready</h3>
+                <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-muted-foreground">
+                  There are no programs here yet. Add the first one above and it will appear in this list.
+                </p>
+              </div>
+            )}
+          </div>
 
-          {hasNextPage && !isLoading && (
+          {hasNextPage && (
             <div className="mt-6 flex justify-center">
               <button
                 type="button"
@@ -353,17 +320,7 @@ function LabProgramsPage() {
   );
 }
 
-function ProgramCard({
-  program,
-  index,
-  updateMutation,
-  deleteMutation,
-}: {
-  program: LabProgram;
-  index: number;
-  updateMutation: ReturnType<typeof useMutation<LabProgram, Error, { id: string; title: string; program_text: string }>>;
-  deleteMutation: ReturnType<typeof useMutation<{ success: boolean }, Error, { id: string }>>;
-}) {
+function ProgramCard({ program, index }: { program: LabProgram; index: number }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(program.title);
@@ -392,7 +349,8 @@ function ProgramCard({
 
   function handleDelete() {
     if (!confirm("Delete this program?")) return;
-    deleteMutation.mutate({ id: program.id });
+    const updated = loadPrograms().filter((p) => p.id !== program.id);
+    savePrograms(updated);
     setMenuOpen(false);
   }
 
@@ -400,7 +358,10 @@ function ProgramCard({
     const cleanTitle = editTitle.trim();
     const cleanText = editText.trim();
     if (!cleanTitle || !cleanText) return;
-    updateMutation.mutate({ id: program.id, title: cleanTitle, program_text: cleanText });
+    const updated = loadPrograms().map((p) =>
+      p.id === program.id ? { ...p, title: cleanTitle, program_text: cleanText } : p
+    );
+    savePrograms(updated);
     setIsEditing(false);
     setMenuOpen(false);
   }
@@ -438,14 +399,9 @@ function ProgramCard({
             <div className="flex gap-2">
               <button
                 onClick={handleSaveEdit}
-                disabled={updateMutation.isPending}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
               >
-                {updateMutation.isPending ? (
-                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  "Save"
-                )}
+                Save
               </button>
               <button
                 onClick={handleCancelEdit}
@@ -507,12 +463,11 @@ function ProgramCard({
                     </button>
                     <button
                       onClick={handleDelete}
-                      disabled={deleteMutation.isPending}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-accent disabled:opacity-50"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-accent"
                       role="menuitem"
                     >
                       <Trash2 className="size-4" aria-hidden="true" />
-                      {deleteMutation.isPending ? "Deleting..." : "Delete"}
+                      Delete
                     </button>
                   </div>
                 )}
